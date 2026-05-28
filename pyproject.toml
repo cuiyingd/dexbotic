@@ -97,7 +97,7 @@ attention = [
 ]
 
 [tool.setuptools]
-packages = ["dexbotic"]
+packages = { find = { include = ["dexbotic*"] } }
 
 [tool.autopep8]
 max_line_length = 88
