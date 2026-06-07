@@ -1,17 +1,24 @@
-FROM nvcr.io/nvidia/cuda:11.8.0-cudnn8-devel-ubuntu20.04
+FROM nvcr.io/nvidia/cuda:11.8.0-cudnn8-devel-ubuntu20.04 AS builder
 
 ENV DEBIAN_FRONTEND=noninteractive
 ENV TZ=Asia/Shanghai
 
 RUN sed -i -e "s/archive.ubuntu.com/mirrors.tuna.tsinghua.edu.cn/g" /etc/apt/sources.list && \
     sed -i -e "s/security.ubuntu.com/mirrors.tuna.tsinghua.edu.cn/g" /etc/apt/sources.list && \
-    rm -rf /var/lib/apt/lists/* && \
-    apt-get clean && apt-get update -y && \
-    apt-get install --assume-yes --fix-missing build-essential && \
-    apt-get install -y openssh-server vim git curl tmux && \
-    apt-get install -y libgl1-mesa-glx libegl-dev && \
-    apt-get install -y libegl1-mesa libegl1-mesa-dev libegl1 && \
-    rm -rf /var/lib/apt/lists/* && apt-get clean
+    apt-get update -y && \
+    apt-get install -y --no-install-recommends \
+        build-essential \
+        openssh-server \
+        vim \
+        git \
+        curl \
+        tmux \
+        libgl1-mesa-glx \
+        libegl-dev \
+        libegl1-mesa \
+        libegl1-mesa-dev \
+        libegl1 && \
+    rm -rf /var/lib/apt/lists/*
 
 RUN wget -q https://repo.anaconda.com/miniconda/Miniconda3-py310_25.5.1-1-Linux-x86_64.sh -O /tmp/miniconda.sh && \
     bash /tmp/miniconda.sh -b -p /opt/conda && \
@@ -26,7 +33,6 @@ RUN /opt/conda/bin/conda config --add channels https://mirrors.tuna.tsinghua.edu
     /opt/conda/bin/conda config --add channels https://mirrors.tuna.tsinghua.edu.cn/anaconda/pkgs/free/ && \
     /opt/conda/bin/conda config --set show_channel_urls yes && \
     pip config set global.index-url https://pypi.tuna.tsinghua.edu.cn/simple
-
 
 WORKDIR /app
 COPY LIBERO /app/libero
@@ -46,7 +52,7 @@ RUN mkdir -p /usr/share/glvnd/egl_vendor.d && \
     '    }' \
     '}' > /usr/share/glvnd/egl_vendor.d/10_nvidia.json
 
-RUN /bin/bash -c "source activate dexbotic-rl && \
+RUN /bin/bash -lc "source activate dexbotic-rl && \
     cd libero && \
     pip install -e . && \
     pip install robosuite==1.4.0 numpy==1.26.4 opencv-python-headless==4.11.0.86 && \
@@ -54,16 +60,52 @@ RUN /bin/bash -c "source activate dexbotic-rl && \
     cd .."
 
 # Install dexbotic dependencies
-RUN /bin/bash -c "source activate dexbotic-rl && \
+RUN /bin/bash -lc "source activate dexbotic-rl && \
         pip install torch==2.2.2 torchvision==0.17.2 xformers --index-url https://download.pytorch.org/whl/cu118 && \
         pip install -e . && \
-        pip install  deepspeed==0.17.1 transformers==4.51.0"
+        pip install deepspeed==0.17.1 transformers==4.51.0"
 
-RUN /bin/bash -c "source activate dexbotic-rl && \
-        pip install ninja && \
-        pip install packaging && \
+RUN /bin/bash -lc "source activate dexbotic-rl && \
+        pip install ninja packaging && \
         MAX_JOBS=32 pip install flash-attn --no-build-isolation"
 
+RUN /opt/conda/bin/conda clean -afy && rm -rf /opt/conda/pkgs/*
+
+FROM nvcr.io/nvidia/cuda:11.8.0-cudnn8-runtime-ubuntu20.04
+
+ENV DEBIAN_FRONTEND=noninteractive
+ENV TZ=Asia/Shanghai
+
+RUN sed -i -e "s/archive.ubuntu.com/mirrors.tuna.tsinghua.edu.cn/g" /etc/apt/sources.list && \
+    sed -i -e "s/security.ubuntu.com/mirrors.tuna.tsinghua.edu.cn/g" /etc/apt/sources.list && \
+    apt-get update -y && \
+    apt-get install -y --no-install-recommends \
+        openssh-server \
+        vim \
+        git \
+        curl \
+        tmux \
+        libgl1-mesa-glx \
+        libegl-dev \
+        libegl1-mesa \
+        libegl1-mesa-dev \
+        libegl1 && \
+    rm -rf /var/lib/apt/lists/*
+
+RUN mkdir -p /usr/share/glvnd/egl_vendor.d && \
+    printf '%s\n' \
+    '{' \
+    '    "file_format_version" : "1.0.0",' \
+    '    "ICD" : {' \
+    '        "library_path" : "/usr/lib/x86_64-linux-gnu/libEGL_nvidia.so.0"' \
+    '    }' \
+    '}' > /usr/share/glvnd/egl_vendor.d/10_nvidia.json
+
+COPY --from=builder /opt/conda /opt/conda
+COPY --from=builder /app /app
+
+ENV PATH=/opt/conda/bin:$PATH
+WORKDIR /app
 RUN /opt/conda/bin/conda init bash
 
 CMD ["bash"]

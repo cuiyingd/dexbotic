@@ -4,7 +4,7 @@
 #   docker run --gpus all --rm dexbotic-rlinf:latest \
 #     python -m dexbotic.rl.model_rl_libero_pi0 --suite=libero_goal
 
-FROM nvcr.io/nvidia/cuda:12.4.1-cudnn-devel-ubuntu22.04
+FROM nvcr.io/nvidia/cuda:12.4.1-cudnn-devel-ubuntu22.04 AS builder
 
 ENV DEBIAN_FRONTEND=noninteractive
 ENV TZ=Asia/Shanghai
@@ -12,14 +12,21 @@ ENV TZ=Asia/Shanghai
 RUN sed -i -e "s/archive.ubuntu.com/mirrors.tuna.tsinghua.edu.cn/g" \
            -e "s/security.ubuntu.com/mirrors.tuna.tsinghua.edu.cn/g" \
            /etc/apt/sources.list && \
-    rm -rf /var/lib/apt/lists/* && \
-    apt-get clean && apt-get update -y && \
-    apt-get install -y --fix-missing \
-        build-essential git curl wget vim tmux \
+    apt-get update -y && \
+    apt-get install -y --fix-missing --no-install-recommends \
+        build-essential \
+        git \
+        curl \
+        wget \
+        vim \
+        tmux \
         openssh-server \
-        libgl1-mesa-glx libegl-dev \
-        libegl1-mesa libegl1-mesa-dev libegl1 && \
-    rm -rf /var/lib/apt/lists/* && apt-get clean
+        libgl1-mesa-glx \
+        libegl-dev \
+        libegl1-mesa \
+        libegl1-mesa-dev \
+        libegl1 && \
+    rm -rf /var/lib/apt/lists/*
 
 # EGL vendor config for NVIDIA headless rendering
 RUN mkdir -p /usr/share/glvnd/egl_vendor.d && \
@@ -38,7 +45,6 @@ COPY . /opt/dexbotic
 # DEXBOTIC_PATH tells install.sh to reuse this directory instead of cloning from GitHub
 ENV DEXBOTIC_PATH=/opt/dexbotic
 
-# TODO: pin to a specific commit, e.g.: RUN cd /opt/rlinf && git checkout <commit-hash>
 RUN git clone https://github.com/RLinf/RLinf.git /opt/rlinf
 
 WORKDIR /opt/rlinf
@@ -60,6 +66,46 @@ ENV VIRTUAL_ENV=/opt/rlinf/.venv
 # install.sh writes LIBERO's path to the venv activate script; set it explicitly here
 ENV PYTHONPATH=/opt/rlinf/.venv/libero
 
+ENV RLINF_EXT_MODULE=dexbotic.rl.rlinf_registry
+
+FROM nvcr.io/nvidia/cuda:12.4.1-cudnn-runtime-ubuntu22.04
+
+ENV DEBIAN_FRONTEND=noninteractive
+ENV TZ=Asia/Shanghai
+
+RUN sed -i -e "s/archive.ubuntu.com/mirrors.tuna.tsinghua.edu.cn/g" \
+           -e "s/security.ubuntu.com/mirrors.tuna.tsinghua.edu.cn/g" \
+           /etc/apt/sources.list && \
+    apt-get update -y && \
+    apt-get install -y --fix-missing --no-install-recommends \
+        git \
+        curl \
+        wget \
+        vim \
+        tmux \
+        openssh-server \
+        libgl1-mesa-glx \
+        libegl-dev \
+        libegl1-mesa \
+        libegl1-mesa-dev \
+        libegl1 && \
+    rm -rf /var/lib/apt/lists/*
+
+RUN mkdir -p /usr/share/glvnd/egl_vendor.d && \
+    printf '%s\n' \
+    '{' \
+    '    "file_format_version" : "1.0.0",' \
+    '    "ICD" : {' \
+    '        "library_path" : "/usr/lib/x86_64-linux-gnu/libEGL_nvidia.so.0"' \
+    '    }' \
+    '}' > /usr/share/glvnd/egl_vendor.d/10_nvidia.json
+
+COPY --from=builder /opt/rlinf /opt/rlinf
+COPY --from=builder /opt/dexbotic /opt/dexbotic
+
+ENV PATH=/opt/rlinf/.venv/bin:$PATH
+ENV VIRTUAL_ENV=/opt/rlinf/.venv
+ENV PYTHONPATH=/opt/rlinf/.venv/libero
 ENV RLINF_EXT_MODULE=dexbotic.rl.rlinf_registry
 
 ENV NVIDIA_DRIVER_CAPABILITIES=all
